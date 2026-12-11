@@ -306,6 +306,16 @@ async function editarPessoa(id) {
     <label class="marcar"><input type="checkbox" name="acesso_livre" ${p.acesso_livre ? 'checked' : ''}> Acesso livre (ignora horários da turma)</label>
     <label class="marcar"><input type="checkbox" name="ativo" ${p.ativo ? 'checked' : ''}> Cadastro ativo</label>
     ${id ? `
+    <div class="bloco"><h3>Foto do rosto <span class="suave pequeno">— usada pelo terminal facial</span></h3>
+      <div class="foto-linha">
+        ${p.foto_url ? `<img class="foto-rosto" src="${esc(comToken(p.foto_url))}" alt="Foto de ${esc(p.nome)}">`
+          : `<div class="foto-rosto" aria-hidden="true">${ic('rosto')}</div>`}
+        <div class="foto-acoes">
+          <label class="btn secundario pequeno">${ic('mais')}${p.foto_url ? 'Trocar foto' : 'Enviar foto'}
+            <input type="file" id="foto-arquivo" accept="image/*" capture="user" hidden></label>
+          ${p.foto_url ? `<button type="button" class="btn fantasma pequeno" id="foto-remover">${ic('lixo')}Remover foto</button>` : ''}
+          <p class="ajuda suave pequeno" style="margin:0">De frente, rosto inteiro, boa luz, sem boné ou óculos escuros.</p>
+        </div></div></div>
     <div class="bloco"><h3>Credenciais</h3>
       <ul class="lista">${p.credenciais.map((c) => `<li><span class="etqs"><span class="etq neutra">${CRED[c.tipo]}</span> <span class="mono">${esc(c.valor)}</span></span>
         <button type="button" class="btn icone" data-rem-cred="${c.id}" aria-label="Remover ${CRED[c.tipo]} ${esc(c.valor)}">${ic('lixo')}</button></li>`).join('') ||
@@ -343,6 +353,18 @@ async function editarPessoa(id) {
         if (!nome) { $('#nr-nome', f).setAttribute('aria-invalid', 'true'); $('#nr-nome', f).focus(); return; }
         await api(`/api/pessoas/${id}/responsaveis`, { method: 'POST', body: { nome, telefone: $('#nr-tel', f).value.trim() || null } });
         reabrir();
+      });
+      $('#foto-arquivo', f).onchange = tentar(async (e) => {
+        const arq = e.target.files?.[0];
+        if (!arq) return;
+        await enviarFoto(id, arq);
+        aviso('Foto salva. Ela vai para o terminal facial na próxima sincronização.');
+        reabrir();
+      });
+      const remFoto = $('#foto-remover', f);
+      if (remFoto) remFoto.onclick = tentar(async () => {
+        if (!confirm('Remover a foto? A pessoa deixa de ser reconhecida pelo rosto.')) return;
+        await api(`/api/pessoas/${id}/foto`, { method: 'DELETE' }); reabrir();
       });
       $('#desativar', f).onclick = tentar(async () => {
         if (!confirm('Desativar este cadastro? Ele deixa de passar na catraca, mas o histórico é mantido.')) return;
@@ -449,6 +471,7 @@ async function carregarCatracas() {
     vazioLinha(5, 'Nenhuma catraca cadastrada.');
   $$('[data-catraca]').forEach((b) => (b.onclick = tentar(() => editarCatraca(lista.find((c) => c.id === Number(b.dataset.catraca))))));
   $$('[data-relogio]').forEach((b) => (b.onclick = tentar(async () => { await api(`/api/catracas/${b.dataset.relogio}/relogio`, { method: 'POST' }); aviso('Relógio da catraca acertado.'); })));
+  await carregarFaciais();
 }
 $('#nova-catraca').onclick = tentar(() => editarCatraca(null));
 $('#baixar-lista').onclick = (e) => { e.preventDefault(); location.href = comToken('/api/offline/lista.csv'); };
@@ -480,6 +503,141 @@ async function editarCatraca(c) {
     sentido_invertido: v.sentido_invertido === 'on', ativa: v.ativa === 'on' || !c.id };
   await api(c.id ? `/api/catracas/${c.id}` : '/api/catracas', { method: c.id ? 'PUT' : 'POST', body: dados });
   aviso('Catraca salva.'); carregarCatracas();
+}
+
+// ------------------------------------------------------------------ fotos de rosto
+/** Reduz a foto no navegador (máx. 640 px, JPEG) para caber no limite de 200 KB do terminal. */
+async function reduzirFoto(arquivo) {
+  const img = await createImageBitmap(arquivo, { imageOrientation: 'from-image' }).catch(() => null);
+  if (!img) throw new Error('Não consegui abrir essa imagem. Use JPG ou PNG.');
+  if (Math.min(img.width, img.height) < 200) throw new Error('Foto pequena demais: use pelo menos 200 × 200 pixels.');
+  const escala = Math.min(1, 640 / Math.max(img.width, img.height));
+  const tela = document.createElement('canvas');
+  tela.width = Math.round(img.width * escala); tela.height = Math.round(img.height * escala);
+  tela.getContext('2d').drawImage(img, 0, 0, tela.width, tela.height);
+  for (const q of [0.88, 0.8, 0.7, 0.6, 0.5]) {
+    const blob = await new Promise((ok) => tela.toBlob(ok, 'image/jpeg', q));
+    if (blob && blob.size <= 190 * 1024) return blob;
+  }
+  throw new Error('Não consegui reduzir a foto para menos de 200 KB.');
+}
+
+async function enviarFoto(pessoaId, arquivo) {
+  const jpeg = await reduzirFoto(arquivo);
+  const r = await fetch(`/api/pessoas/${pessoaId}/foto`, {
+    method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'image/jpeg' }, body: jpeg,
+  });
+  if (r.status === 401) { sair(); throw new Error('Sessão expirada. Entre novamente.'); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).erro || `Erro ${r.status}`);
+}
+
+// ------------------------------------------------------------------ terminais faciais
+const SITUACAO_FACIAL = { ok: ['ok', 'Pronto'], sem_foto: ['alerta', 'Sem foto'], erro: ['erro', 'Erro'] };
+let timerFaciais;
+
+async function carregarFaciais() {
+  clearTimeout(timerFaciais);
+  const lista = await api('/api/terminais-faciais');
+  $('#lista-faciais').innerHTML = lista.map((t) => {
+    const s = t.sincronizacao, n = t.pessoas;
+    const quando = t.ultima_sincronizacao ? `${dataBr(t.ultima_sincronizacao)} ${t.ultima_sincronizacao.slice(11, 16)}` : 'Nunca';
+    const estado = s.rodando
+      ? `<span class="etq neutra progresso">${ic('sinc')}Enviando${s.progresso ? ` ${s.progresso.feitos}/${s.progresso.total}` : '…'}</span>`
+      : t.ultimo_erro ? `<span class="etq erro"><span class="ponto"></span>${esc(t.ultimo_erro)}</span>`
+        : `<span class="suave pequeno">${quando}</span>`;
+    return `<tr>
+      <td data-r="Nome" class="nome">${esc(t.nome)}${t.modelo ? ` <span class="suave pequeno mono">${esc(t.modelo)}</span>` : ''}${t.ativo ? '' : ' <span class="etq neutra">inativo</span>'}</td>
+      <td data-r="Endereço" class="mono">${esc(t.ip)}:${t.porta} <span class="suave pequeno">· W${t.wiegand_bits}</span></td>
+      <td data-r="Pessoas"><span class="etqs">${Object.entries(SITUACAO_FACIAL).filter(([k]) => n[k]).map(([k, [cls, txt]]) =>
+        `<span class="etq ${cls}">${txt}: ${n[k]}</span>`).join('') || '<span class="suave pequeno">Ninguém enviado ainda</span>'}</span></td>
+      <td data-r="Sincronização">${estado}</td>
+      <td class="acoes">
+        <button class="btn secundario pequeno" data-f-sinc="${t.id}" ${s.rodando ? 'disabled' : ''}>${ic('sinc')}Sincronizar</button>
+        <button class="btn secundario pequeno" data-f-pessoas="${t.id}">Pessoas</button>
+        <button class="btn secundario pequeno" data-f-editar="${t.id}">Editar</button></td></tr>`;
+  }).join('') || vazioLinha(5, 'Nenhum terminal facial cadastrado.');
+  $$('[data-f-sinc]').forEach((b) => (b.onclick = tentar(async () => {
+    await api(`/api/terminais-faciais/${b.dataset.fSinc}/sincronizar`, { method: 'POST', body: {} });
+    aviso('Sincronização iniciada.'); carregarFaciais();
+  })));
+  $$('[data-f-pessoas]').forEach((b) => (b.onclick = tentar(() => pessoasDoTerminal(lista.find((t) => t.id === Number(b.dataset.fPessoas))))));
+  $$('[data-f-editar]').forEach((b) => (b.onclick = tentar(() => editarTerminal(lista.find((t) => t.id === Number(b.dataset.fEditar))))));
+  // acompanha o andamento enquanto algum terminal estiver sincronizando
+  if (lista.some((t) => t.sincronizacao.rodando)) {
+    timerFaciais = setTimeout(() => { if (rotaAtual() === 'catracas') tentar(carregarFaciais)(); }, 1500);
+  }
+}
+$('#novo-facial').onclick = tentar(() => editarTerminal(null));
+
+async function editarTerminal(t) {
+  t = t || { nome: '', ip: '', porta: 80, https: 0, usuario: 'admin', wiegand_bits: 26, ativo: 1 };
+  const v = await dialogo(t.id ? `Terminal ${esc(t.nome)}` : 'Novo terminal facial', `
+    <div class="campos">
+      <div class="campo"><label for="tf-nome">Nome</label><input id="tf-nome" name="nome" required value="${esc(t.nome)}" placeholder="Catraca do pátio"></div>
+      <div class="campo"><label for="tf-ip">IP do terminal</label><input id="tf-ip" name="ip" class="mono" required value="${esc(t.ip)}" placeholder="192.168.0.60" inputmode="decimal"></div>
+      <div class="campo"><label for="tf-porta">Porta</label><input id="tf-porta" name="porta" class="mono" type="number" min="1" max="65535" required value="${t.porta}">
+        <p class="ajuda">Padrão Hikvision: 80 (HTTP) ou 443 (HTTPS)</p></div>
+      <div class="campo"><label for="tf-wieg">Wiegand</label><select id="tf-wieg" name="wiegand_bits">
+        <option value="26" ${t.wiegand_bits === 26 ? 'selected' : ''}>26 bits</option>
+        <option value="34" ${t.wiegand_bits === 34 ? 'selected' : ''}>34 bits</option></select>
+        <p class="ajuda">O mesmo configurado no leitor externo da catraca.</p></div>
+      <div class="campo"><label for="tf-usu">Usuário</label><input id="tf-usu" name="usuario" required value="${esc(t.usuario)}" autocomplete="off"></div>
+      <div class="campo"><label for="tf-senha">Senha</label><input id="tf-senha" name="senha" type="password" ${t.id ? '' : 'required'} autocomplete="new-password"
+        placeholder="${t.id ? 'Em branco = manter a atual' : ''}"></div>
+    </div>
+    <label class="marcar"><input type="checkbox" name="https" ${t.https ? 'checked' : ''}> Usar HTTPS</label>
+    <label class="marcar"><input type="checkbox" name="ativo" ${t.ativo ? 'checked' : ''}> Ativo (sincroniza automaticamente)</label>
+    ${t.id ? `<div class="bloco"><h3>Instalação</h3><div class="acoes-linha">
+      <button type="button" class="btn secundario pequeno" id="tf-testar">Testar conexão</button>
+      <button type="button" class="btn secundario pequeno" id="tf-wiegand">Colocar Wiegand como saída</button>
+      <button type="button" class="btn secundario pequeno" id="tf-completo">${ic('sinc')}Reenviar tudo</button></div>
+      <p class="ajuda suave pequeno" style="margin:0">Salve antes de testar se mudou o IP ou a senha.</p></div>` : ''}`, {
+    extraRodape: t.id ? `<button type="button" class="btn fantasma esquerda" id="tf-excluir">${ic('lixo')}Excluir</button>` : '',
+    aoAbrir: (f) => {
+      if (!t.id) return;
+      $('#tf-testar', f).onclick = tentar(async () => {
+        const r = await api(`/api/terminais-faciais/${t.id}/testar`, { method: 'POST' });
+        aviso(`Conectado: ${r.modelo || 'terminal'}${r.firmware ? ` (firmware ${r.firmware})` : ''}.`);
+      });
+      $('#tf-wiegand', f).onclick = tentar(async () => {
+        await api(`/api/terminais-faciais/${t.id}/wiegand`, { method: 'POST' });
+        aviso(`Wiegand ${t.wiegand_bits} configurado como saída.`);
+      });
+      $('#tf-completo', f).onclick = tentar(async () => {
+        await api(`/api/terminais-faciais/${t.id}/sincronizar`, { method: 'POST', body: { completo: true } });
+        fecharDialogo(); aviso('Reenviando todos os cadastros.'); carregarFaciais();
+      });
+      $('#tf-excluir', f).onclick = tentar(async () => {
+        if (!confirm('Excluir este terminal do SchoolPass? O cadastro que já está dentro do terminal não é apagado.')) return;
+        await api(`/api/terminais-faciais/${t.id}`, { method: 'DELETE' }); fecharDialogo(); aviso('Terminal excluído.'); carregarFaciais();
+      });
+    },
+  });
+  if (!v) return;
+  const dados = { nome: v.nome, ip: v.ip.trim(), porta: Number(v.porta), https: v.https === 'on', usuario: v.usuario,
+    senha: v.senha || undefined, wiegand_bits: Number(v.wiegand_bits), ativo: v.ativo === 'on' || !t.id };
+  const r = await api(t.id ? `/api/terminais-faciais/${t.id}` : '/api/terminais-faciais', { method: t.id ? 'PUT' : 'POST', body: dados });
+  aviso('Terminal salvo.');
+  if (!t.id && r.id) await api(`/api/terminais-faciais/${r.id}/sincronizar`, { method: 'POST', body: {} }).catch(() => undefined);
+  carregarFaciais();
+}
+
+async function pessoasDoTerminal(t) {
+  const lista = await api(`/api/terminais-faciais/${t.id}/pessoas`);
+  await dialogo(`Pessoas em ${esc(t.nome)}`, `
+    <p class="suave pequeno" style="margin:0">Quem tem erro ou está sem foto aparece primeiro. Clique no nome para abrir o cadastro.</p>
+    <div class="tabela-caixa"><table class="tabela"><thead><tr><th>Nome</th><th>Turma</th><th>Cartão</th><th>Situação</th></tr></thead><tbody>
+    ${lista.map((p) => { const [cls, txt] = SITUACAO_FACIAL[p.situacao];
+      return `<tr><td data-r="Nome" class="nome"><a href="#pessoas" data-abrir-pessoa="${p.pessoa_id}">${esc(p.nome)}</a></td>
+        <td data-r="Turma">${esc(p.turma || '—')}</td><td data-r="Cartão" class="mono">${esc(p.cartao)}</td>
+        <td data-r="Situação"><span class="etq ${cls}"><span class="ponto"></span>${txt}</span>${p.erro ? ` <span class="suave pequeno">${esc(p.erro)}</span>` : ''}</td></tr>`; }).join('') ||
+      vazioLinha(4, 'Ninguém enviado ainda. Clique em Sincronizar.')}
+    </tbody></table></div>`, {
+    salvar: 'Fechar',
+    aoAbrir: (f) => $$('[data-abrir-pessoa]', f).forEach((a) => (a.onclick = (e) => {
+      e.preventDefault(); fecharDialogo(); location.hash = 'pessoas'; tentar(() => editarPessoa(Number(a.dataset.abrirPessoa)))();
+    })),
+  });
 }
 
 // ------------------------------------------------------------------ relatórios

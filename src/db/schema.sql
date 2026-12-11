@@ -106,3 +106,33 @@ CREATE TABLE IF NOT EXISTS dias_sem_aula (
   data      TEXT PRIMARY KEY,           -- 'YYYY-MM-DD'
   descricao TEXT
 );
+
+-- Terminais de reconhecimento facial (Hikvision) que identificam a pessoa e enviam
+-- o número do cartão pela saída Wiegand para a placa da catraca Henry
+CREATE TABLE IF NOT EXISTS terminais_faciais (
+  id           INTEGER PRIMARY KEY,
+  nome         TEXT NOT NULL,
+  ip           TEXT NOT NULL,
+  porta        INTEGER NOT NULL DEFAULT 80,
+  https        INTEGER NOT NULL DEFAULT 0,
+  usuario      TEXT NOT NULL DEFAULT 'admin',
+  senha        TEXT NOT NULL,
+  wiegand_bits INTEGER NOT NULL DEFAULT 26 CHECK (wiegand_bits IN (26, 34)),
+  ativo        INTEGER NOT NULL DEFAULT 1,
+  modelo       TEXT,
+  ultima_sincronizacao TEXT,
+  ultimo_erro  TEXT
+);
+
+-- O que já foi enviado para cada terminal (permite sincronizar só o que mudou)
+CREATE TABLE IF NOT EXISTS faciais_pessoas (
+  terminal_id  INTEGER NOT NULL REFERENCES terminais_faciais(id) ON DELETE CASCADE,
+  pessoa_id    INTEGER NOT NULL REFERENCES pessoas(id) ON DELETE CASCADE,
+  cartao       TEXT NOT NULL,           -- número enviado pelo Wiegand
+  assinatura   TEXT NOT NULL,           -- resumo de nome, validade e cartão
+  foto_hash    TEXT,                    -- NULL = sem rosto no terminal
+  situacao     TEXT NOT NULL CHECK (situacao IN ('ok','sem_foto','erro')),
+  erro         TEXT,
+  atualizado_em TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (terminal_id, pessoa_id)
+);

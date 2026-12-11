@@ -3,7 +3,7 @@
 Controle de acesso escolar para catracas **Henry Lumen**, com modo **online** e **offline**,
 horários por turma, aviso aos pais na entrada e saída e relatório de frequência.
 
-- Cartão RFID, digital, QR Code e reconhecimento facial (preparado para quando o terminal facial for instalado)
+- Cartão RFID, digital, QR Code e reconhecimento facial (terminal Hikvision ligado por Wiegand, com cadastro sincronizado pelo SchoolPass)
 - Painel web: passagens ao vivo, liberação manual, cadastros, turmas, catracas, relatórios e calendário
 - Fila de avisos persistente (WhatsApp Cloud API, webhook ou console), com novas tentativas
 - Simulador de catraca Lumen para testar sem o equipamento
@@ -101,10 +101,53 @@ o botão *Baixar lista offline (CSV)* e importe pelo software de configuração 
 
 Os avisos ficam numa fila no banco e são reenviados até 5 vezes se o envio falhar.
 
-## Reconhecimento facial (futuro)
+## Reconhecimento facial (Hikvision via Wiegand)
 
-Cadastre na pessoa uma credencial do tipo **Facial** com o ID que o terminal usa. Defina `FACIAL_CHAVE`
-no `.env` e faça o terminal (ou um pequeno serviço ao lado dele) chamar:
+O terminal facial **Hikvision** (testado para o DS-K1T343MWX) fica ao lado da catraca e só **identifica** a
+pessoa: ao reconhecer o rosto, envia o **número do cartão** dela pela saída Wiegand para a entrada de leitor
+externo da placa Henry. Para a catraca e para o SchoolPass é como se um cartão tivesse sido lido, então
+horários da turma, aviso aos pais, relatórios e o modo offline funcionam do mesmo jeito.
+
+```
+ Rosto ─► Hikvision ──Wiegand (nº do cartão)──► Placa Henry (Leitor Ext) ──TCP──► SchoolPass
+              ▲                                                                    │
+              └──────── ISAPI: nomes, cartões e fotos (sincronização) ─────────────┘
+```
+
+### Ligação
+1. Fonte própria de 12 V / 1 A para o terminal (não use a da placa da catraca).
+2. Wiegand do terminal (**D0, D1, GND**) na entrada **Leitor Ext** da placa Henry. Confira a pinagem no
+   manual da placa ou com o revendedor Henry, e se a entrada está configurada para Wiegand 26 (ou 34).
+3. **Não** ligue o relé de fechadura do terminal na catraca: quem libera é a placa Henry.
+4. O terminal é para ambiente interno: se a catraca fica no pátio descoberto, proteja de chuva e sol direto.
+
+### No painel
+1. **Catracas → Terminais faciais → Novo terminal**: IP, usuário/senha do terminal e Wiegand (26 ou 34).
+2. Abra o terminal e use **Testar conexão** e **Colocar Wiegand como saída** (ou configure no próprio
+   terminal: Wiegand → direção Saída).
+3. Em **Pessoas**, envie a **foto do rosto** de cada um (de frente, boa luz). O painel reduz a foto para o
+   tamanho aceito pelo terminal (até 200 KB).
+4. A sincronização roda sozinha a cada `FACIAL_SINCRONIZACAO_MIN` minutos (padrão 15) e só envia o que
+   mudou; o botão **Sincronizar** envia na hora. O botão **Pessoas** mostra quem está sem foto ou com erro
+   (ex.: "nenhum rosto encontrado na foto").
+
+### Números de cartão
+- Cada pessoa vira um usuário no terminal com `employeeNo` = id da pessoa no SchoolPass.
+- O número enviado pelo Wiegand é o primeiro cartão da pessoa que caiba no Wiegand (até 16.777.215 no W26).
+- Quem não tem cartão (ou só tem um número grande demais) ganha um automático (`FACIAL_CARTAO_BASE` + id,
+  ex.: 800003), que também é gravado como credencial de cartão no SchoolPass. **No modo offline**, baixe
+  de novo a lista offline e importe na catraca depois de cadastrar pessoas novas.
+- Quem é desativado ou vence a validade é apagado do terminal na sincronização seguinte.
+
+### ⚠️ Validar na instalação
+Com uma pessoa de teste, olhe na tela **Ao vivo** qual número chega quando o rosto é reconhecido. Ele deve ser
+igual ao cartão mostrado em **Pessoas** do terminal. Se a placa Henry mostrar outro número (por exemplo, só os
+últimos 5 dígitos, ou com código de facilidade na frente), ajuste o formato Wiegand na placa/no terminal ou
+avise para adaptarmos a conversão em `src/facial/sincronizacao.ts`.
+
+### Integração alternativa pela rede
+Um terminal que não tenha Wiegand pode chamar o SchoolPass, que libera a Lumen remotamente (só no modo
+online). Defina `FACIAL_CHAVE` no `.env`, cadastre na pessoa uma credencial **Facial** e chame:
 
 ```http
 POST /api/facial/reconhecimento
@@ -113,7 +156,6 @@ Content-Type: application/json
 
 { "catraca_id": 1, "id_facial": "face-123", "sentido": "entrada" }
 ```
-O SchoolPass aplica as mesmas regras de horário e, se permitido, libera a Lumen remotamente.
 
 ## API
 
@@ -129,6 +171,8 @@ Todas as rotas `/api/*` exigem `Authorization: Bearer <ADMIN_TOKEN>`.
 | `GET /api/relatorios/dia`, `GET /api/relatorios/periodo` (`&formato=csv`) | Frequência |
 | `GET /api/offline/lista.csv` | Lista de autorizados |
 | `GET/POST/DELETE /api/dias-sem-aula` | Calendário |
+| `GET/PUT/DELETE /api/pessoas/:id/foto` (`image/jpeg`) | Foto do rosto |
+| `GET/POST/PUT/DELETE /api/terminais-faciais`, `POST …/:id/testar`, `…/:id/sincronizar`, `…/:id/wiegand`, `GET …/:id/pessoas` | Terminais faciais Hikvision |
 
 ## Estrutura
 
@@ -138,9 +182,10 @@ src/
   acesso/       regras de acesso e central que liga catracas, regras e avisos
   notificacao/  canais (WhatsApp, webhook, console) e fila de envio
   relatorios/   frequência diária e por período
+  facial/       cliente ISAPI Hikvision (Digest), fotos e sincronização dos terminais faciais
   api/          rotas do painel
   sim/          simulador de catraca Lumen
 public/         painel web
 design-system/  design system do painel (gerado com ui-ux-pro-max-skill)
-test/           testes (protocolo, regras, integração com o simulador)
+test/           testes (protocolo, regras, integração com o simulador, terminal Hikvision falso)
 ```
