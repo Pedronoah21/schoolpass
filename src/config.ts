@@ -34,5 +34,11 @@ export const config = {
   facial: {
     // Chave que o terminal facial (quando instalado) usa para chamar /api/facial/reconhecimento
     chave: process.env.FACIAL_CHAVE,
+    // Pasta onde ficam as fotos de rosto enviadas pelo painel
+    pastaFotos: process.env.FOTOS_DIR ?? 'data/fotos',
+    // De quanto em quanto tempo (min) envia as mudanças aos terminais Hikvision (0 = só manual)
+    sincronizacaoMin: num(process.env.FACIAL_SINCRONIZACAO_MIN, 15),
+    // Pessoas sem cartão recebem um número automático a partir deste valor (cabe no Wiegand 26)
+    cartaoBase: num(process.env.FACIAL_CARTAO_BASE, 800000),
   },
 };

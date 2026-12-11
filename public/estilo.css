@@ -312,3 +312,11 @@ dialog form { display: flex; flex-direction: column; gap: var(--space-xl); paddi
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* ---------- foto de rosto ---------- */
+.foto-linha { display: flex; align-items: center; gap: var(--space-xl); flex-wrap: wrap; }
+.foto-rosto { width: 96px; height: 96px; border-radius: var(--radius); object-fit: cover; border: 1px solid var(--color-border);
+  background: var(--color-muted); display: grid; place-items: center; color: var(--color-muted-foreground); flex: none; }
+.foto-rosto .ic { width: 32px; height: 32px; }
+.foto-acoes { display: flex; flex-direction: column; gap: var(--space-sm); align-items: flex-start; }
+.progresso { font-variant-numeric: tabular-nums; }

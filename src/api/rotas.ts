@@ -160,7 +160,8 @@ export function registrarRotas(app: FastifyInstance, db: DB, central: CentralCat
   app.put('/api/pessoas/:id', async (req, rep) => {
     const p = pessoaSchema.parse(req.body);
     const r = db.prepare(
-      `UPDATE pessoas SET nome=?, tipo=?, matricula=?, turma_id=?, ativo=?, acesso_livre=?, valido_ate=?, foto_url=? WHERE id=?`,
+      // foto_url só muda se vier no corpo (a foto de rosto é trocada por /api/pessoas/:id/foto)
+      `UPDATE pessoas SET nome=?, tipo=?, matricula=?, turma_id=?, ativo=?, acesso_livre=?, valido_ate=?, foto_url=COALESCE(?, foto_url) WHERE id=?`,
     ).run(p.nome, p.tipo, p.matricula || null, p.turma_id ?? null, b(p.ativo), b(p.acesso_livre), p.valido_ate ?? null, p.foto_url ?? null, pid(req));
     return r.changes ? { ok: true } : naoAchou(rep);
   });
