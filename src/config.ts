@@ -31,6 +31,13 @@ export const config = {
     nomeEscola: process.env.NOME_ESCOLA ?? 'Escola',
   },
 
+  // Envio das passagens ao schoollsys (portal dos pais, painel de entrada e saída, chamada)
+  schoollsys: {
+    url: process.env.SCHOOLLSYS_URL,            // ex.: https://schoollsys-api.onrender.com
+    token: process.env.SCHOOLLSYS_TOKEN,        // o mesmo SCHOOLPASS_TOKEN configurado no schoollsys
+    intervaloS: num(process.env.SCHOOLLSYS_INTERVALO_S, 30),
+  },
+
   facial: {
     // Chave que o terminal facial (quando instalado) usa para chamar /api/facial/reconhecimento
     chave: process.env.FACIAL_CHAVE,

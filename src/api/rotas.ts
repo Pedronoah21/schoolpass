@@ -7,6 +7,7 @@ import { normalizarCredencial } from '../acesso/regras.js';
 import { frequenciaDoDia, frequenciaDoPeriodo, paraCsv } from '../relatorios/frequencia.js';
 import { acertarRelogio, enviarListaOffline, listaAutorizada, listaCsv, ProtocoloCadastroAusente } from '../henry/offline.js';
 import { agoraNaEscola } from '../tempo.js';
+import type { EnvioSchoollsys } from '../integracao/schoollsys.js';
 
 const hora = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'use HH:MM');
 const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
@@ -46,7 +47,7 @@ const catracaSchema = z.object({
 
 const b = (v: boolean | undefined | null) => (v ? 1 : 0);
 
-export function registrarRotas(app: FastifyInstance, db: DB, central: CentralCatracas): void {
+export function registrarRotas(app: FastifyInstance, db: DB, central: CentralCatracas, envio?: EnvioSchoollsys): void {
   // ---------------------------------------------------------------- autenticação
   app.addHook('onRequest', async (req, rep) => {
     if (!req.url.startsWith('/api/')) return;
@@ -73,7 +74,15 @@ export function registrarRotas(app: FastifyInstance, db: DB, central: CentralCat
     catracas: central.statusTodas(),
     pessoas: (db.prepare(`SELECT COUNT(*) n FROM pessoas WHERE ativo = 1`).get() as { n: number }).n,
     notificacoesPendentes: (db.prepare(`SELECT COUNT(*) n FROM notificacoes WHERE status = 'pendente'`).get() as { n: number }).n,
+    schoollsys: envio?.estado() ?? null,
   }));
+
+  // Envia agora as passagens pendentes ao schoollsys
+  app.post('/api/schoollsys/enviar', async (_req, rep) => {
+    if (!envio?.ativo) return rep.code(400).send({ erro: 'Defina SCHOOLLSYS_URL e SCHOOLLSYS_TOKEN no .env' });
+    const enviados = await envio.enviar();
+    return { enviados, ...envio.estado() };
+  });
 
   // ---------------------------------------------------------------- turmas
   app.get('/api/turmas', async () =>

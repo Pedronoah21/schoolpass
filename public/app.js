@@ -189,6 +189,7 @@ async function carregarAoVivo() {
   const [status, eventos] = await Promise.all([api('/api/status'), api(`/api/eventos?data=${hoje()}&limite=1000`)]);
   eventosHoje = eventos;
   desenharCatracasStatus(status.catracas);
+  desenharSchoollsys(status.schoollsys);
   desenharKpis(status.catracas);
   desenharEventos();
 }
@@ -206,6 +207,24 @@ function desenharCatracasStatus(lista) {
       </div></div>`;
   }).join('') || `<div class="vazio">Nenhuma catraca cadastrada. <a href="#catracas">Cadastrar catraca</a></div>`;
   $$('[data-liberar]').forEach((b) => (b.onclick = tentar(() => liberar(b.dataset.liberar, b.dataset.sentido))));
+}
+
+// Envio das passagens ao portal da escola (schoollsys)
+function desenharSchoollsys(s) {
+  if (!s || !s.ativo) return;
+  const ok = !s.ultimoErro;
+  const quando = s.ultimoEnvio ? new Date(s.ultimoEnvio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—';
+  $('#status-catracas').insertAdjacentHTML('beforeend', `<div class="cartao catraca-cartao">
+    <div class="cab"><strong>Portal da escola</strong>
+      <span class="etq ${ok ? 'ok' : 'erro'}"><span class="ponto"></span>${ok ? 'Enviando' : 'Sem envio'}</span></div>
+    <div class="suave pequeno">${s.pendentes} passagem(ns) na fila · último envio ${quando}</div>
+    ${s.ultimoErro ? `<div class="suave pequeno">${esc(s.ultimoErro)}</div>` : ''}
+    <div class="acoes"><button class="btn secundario" id="enviar-schoollsys">Enviar agora</button></div></div>`);
+  $('#enviar-schoollsys').onclick = tentar(async () => {
+    const r = await api('/api/schoollsys/enviar', { method: 'POST' });
+    aviso(r.ultimoErro ? `Não foi possível enviar: ${r.ultimoErro}` : `${r.enviados} passagem(ns) enviada(s).`);
+    carregarAoVivo();
+  });
 }
 
 async function liberar(catracaId, sentido) {

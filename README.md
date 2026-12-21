@@ -101,6 +101,25 @@ o botão *Baixar lista offline (CSV)* e importe pelo software de configuração 
 
 Os avisos ficam numa fila no banco e são reenviados até 5 vezes se o envio falhar.
 
+## Portal da escola (schoollsys)
+
+As passagens dos **alunos** são enviadas ao [schoollsys](https://github.com/Pedronoah21/schoollsys): os pais
+veem no portal a hora de entrada e saída (com notificação), a escola vê quem está na escola por turma e a
+chamada já vem sugerida com quem passou na catraca.
+
+```
+SCHOOLLSYS_URL=https://schoollsys-api.onrender.com
+SCHOOLLSYS_TOKEN=<o mesmo valor de SCHOOLPASS_TOKEN no schoollsys>
+```
+
+- A **matrícula** da pessoa no SchoolPass precisa ser igual à do schoollsys. Passagens com matrícula
+  diferente aparecem no schoollsys em *Entrada e saída → Sem cadastro*, onde dá para ligar ao aluno certo.
+- Envia logo após cada passagem e confere a fila a cada `SCHOOLLSYS_INTERVALO_S` segundos (padrão 30).
+  Sem internet, as passagens esperam na fila e vão todas, em ordem, quando ela voltar; o schoollsys
+  ignora repetidas. Funcionários e visitantes não são enviados.
+- O cartão **Portal da escola** na tela *Ao vivo* mostra a fila e o último erro, com o botão *Enviar agora*.
+- O WhatsApp aos pais continua saindo do SchoolPass, que funciona mesmo sem internet na nuvem.
+
 ## Reconhecimento facial (Hikvision via Wiegand)
 
 O terminal facial **Hikvision** (testado para o DS-K1T343MWX) fica ao lado da catraca e só **identifica** a
@@ -163,7 +182,8 @@ Todas as rotas `/api/*` exigem `Authorization: Bearer <ADMIN_TOKEN>`.
 
 | Rota | Uso |
 |---|---|
-| `GET /api/status` | Catracas e conexões |
+| `GET /api/status` | Catracas, conexões e fila de envio ao schoollsys |
+| `POST /api/schoollsys/enviar` | Envia agora as passagens pendentes ao schoollsys |
 | `GET/POST/PUT/DELETE /api/turmas`, `PUT /api/turmas/:id/horarios` | Turmas e horários |
 | `GET/POST/PUT/DELETE /api/pessoas`, `POST /api/pessoas/:id/credenciais`, `POST /api/pessoas/:id/responsaveis` | Cadastros |
 | `GET/POST/PUT/DELETE /api/catracas`, `POST /api/catracas/:id/liberar`, `POST /api/catracas/:id/relogio` | Catracas |
